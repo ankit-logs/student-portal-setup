@@ -1,0 +1,36 @@
+// Frontend: build, upload to S3, clear the CloudFront cache
+pipeline {
+    agent { label 'ecs2' }
+
+    parameters {
+        string(name: 'S3_BUCKET', defaultValue: '', description: 'Terraform output s3_bucket')
+        string(name: 'DISTRIBUTION_ID', defaultValue: '', description: 'Terraform output distribution_id')
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        APP_DIR = 'application/frontend'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { git url: 'https://github.com/ankit-logs/ak-student-portal.git', branch: 'main' }
+        }
+        stage('Build') {
+            steps { dir(env.APP_DIR) { sh 'npm ci && npm run build' } }
+        }
+        stage('Deploy to S3') {
+            steps {
+                script { if (!params.S3_BUCKET || !params.DISTRIBUTION_ID) { error 'Fill in S3_BUCKET and DISTRIBUTION_ID' } }
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                    dir(env.APP_DIR) {
+                        sh '''
+                            aws s3 sync dist/ s3://$S3_BUCKET/ --delete
+                            aws cloudfront create-invalidation --distribution-id $DISTRIBUTION_ID --paths "/*"
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

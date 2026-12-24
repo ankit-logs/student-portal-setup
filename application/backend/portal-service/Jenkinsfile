@@ -1,0 +1,66 @@
+// portal-service: test on ecs2, build and push on master (Docker), deploy to EKS from ecs2
+pipeline {
+    agent none
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        REGISTRY = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com'
+        IMAGE = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com/ak/portal:latest'
+        APP_DIR = 'application/backend/portal-service'
+        REPO = 'https://github.com/ankit-logs/ak-student-portal.git'
+    }
+
+    stages {
+        stage('Test') {
+            agent { label 'ecs2' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                dir(env.APP_DIR) { sh 'npm ci && npm test' }
+            }
+        }
+
+        stage('Build and push image') {
+            agent { label 'master' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                    dir(env.APP_DIR) {
+                        sh '''
+                            docker build -t $IMAGE .
+                            aws ecr get-login-password | docker login --username AWS --password-stdin $REGISTRY
+                            docker push $IMAGE
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to EKS') {
+            agent { label 'ecs2' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform'],
+                        string(credentialsId: 'ak-database-url', variable: 'DATABASE_URL'),
+                        string(credentialsId: 'ak-admin-email', variable: 'ADMIN_EMAIL'),
+                        string(credentialsId: 'ak-admin-password', variable: 'ADMIN_PASSWORD'),
+                        string(credentialsId: 'ak-session-secret', variable: 'SESSION_SECRET')]) {
+                    dir(env.APP_DIR) {
+                        sh '''
+                            set +x
+                            aws eks update-kubeconfig --name ak-portal-eks
+                            kubectl create secret generic ak-portal-secrets -n default \\
+                                --from-literal=DATABASE_URL="$DATABASE_URL" \\
+                                --from-literal=ADMIN_EMAIL="$ADMIN_EMAIL" \\
+                                --from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD" \\
+                                --from-literal=SESSION_SECRET="$SESSION_SECRET" \\
+                                --dry-run=client -o yaml | kubectl apply -f -
+                            kubectl apply -f k8s/deployment.yml -n default
+                            kubectl rollout restart deployment/ak-portal -n default
+                            kubectl rollout status deployment/ak-portal -n default --timeout=300s
+                        '''
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,74 @@
+// Builds and deploys one backend service, or all of them.
+def ALL = ['auth-service', 'registration-service', 'timetable-service', 'library-service', 'result-service', 'fee-service', 'announcement-service', 'support-service', 'dashboard-service']
+
+pipeline {
+    agent none
+
+    parameters {
+        choice(name: 'SERVICE', choices: ['all', 'auth-service', 'registration-service', 'timetable-service', 'library-service', 'result-service', 'fee-service', 'announcement-service', 'support-service', 'dashboard-service'], description: 'Use "all" the first time')
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        REGISTRY = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com'
+        APP_DIR = 'application/backend'
+        REPO = 'https://github.com/ankit-logs/ak-student-portal.git'
+    }
+
+    stages {
+        stage('Test') {
+            agent { label 'ecs2' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                dir(env.APP_DIR) { sh 'npm ci && npm test' }
+            }
+        }
+
+        stage('Build and push images') {
+            agent { label 'master' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                    dir(env.APP_DIR) {
+                        script {
+                            sh 'aws ecr get-login-password | docker login --username AWS --password-stdin $REGISTRY'
+                            for (s in (params.SERVICE == 'all' ? ALL : [params.SERVICE])) {
+                                sh "docker build -f ${s}/Dockerfile -t $REGISTRY/ak/portal:${s} . && docker push $REGISTRY/ak/portal:${s}"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Deploy to EKS') {
+            agent { label 'ecs2' }
+            steps {
+                git url: env.REPO, branch: 'main'
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform'],
+                        string(credentialsId: 'ak-database-url', variable: 'DATABASE_URL'),
+                        string(credentialsId: 'ak-admin-email', variable: 'ADMIN_EMAIL'),
+                        string(credentialsId: 'ak-admin-password', variable: 'ADMIN_PASSWORD'),
+                        string(credentialsId: 'ak-session-secret', variable: 'SESSION_SECRET')]) {
+                    dir(env.APP_DIR) {
+                        sh '''
+                            set +x
+                            aws eks update-kubeconfig --name ak-portal-eks
+                            kubectl create secret generic ak-portal-secrets -n default \\
+                                --from-literal=DATABASE_URL="$DATABASE_URL" \\
+                                --from-literal=ADMIN_EMAIL="$ADMIN_EMAIL" \\
+                                --from-literal=ADMIN_PASSWORD="$ADMIN_PASSWORD" \\
+                                --from-literal=SESSION_SECRET="$SESSION_SECRET" \\
+                                --dry-run=client -o yaml | kubectl apply -f -
+                        '''
+                        script {
+                            for (s in (params.SERVICE == 'all' ? ALL : [params.SERVICE])) {
+                                sh "kubectl apply -n default -f ${s}/k8s/ && kubectl rollout restart deployment/${s} -n default && kubectl rollout status deployment/${s} -n default --timeout=300s"
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: timetable-service
+  labels: { app: timetable-service }
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: timetable-service }
+  template:
+    metadata:
+      labels: { app: timetable-service }
+    spec:
+      containers:
+        - name: timetable-service
+          image: 324673386079.dkr.ecr.ap-southeast-2.amazonaws.com/ak/portal:timetable-service
+          imagePullPolicy: Always
+          ports:
+            - containerPort: 3000
+          env:
+            - { name: TRUSTED_PROXY_HOPS, value: "2" }
+          envFrom:
+            - secretRef: { name: ak-portal-secrets }
+          readinessProbe:
+            httpGet: { path: /api/health, port: 3000 }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { cpu: 300m, memory: 256Mi }

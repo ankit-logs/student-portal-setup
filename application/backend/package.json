@@ -1,0 +1,15 @@
+{
+  "name": "ak-portal-backend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "node local.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.0.2"
+  }
+}

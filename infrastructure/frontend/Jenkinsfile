@@ -1,0 +1,31 @@
+// Terraform for the portal's frontend. Shows the plan and waits for your approval before applying.
+pipeline {
+    agent { label 'ecs2' }
+
+    parameters {
+        choice(name: 'ACTION', choices: ['create', 'delete'], description: 'create or destroy this stack')
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        TF_DIR = 'infrastructure/frontend'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps { git url: 'https://github.com/ankit-logs/ak-student-portal.git', branch: 'main' }
+        }
+        stage('Terraform') {
+            steps {
+                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                    dir(env.TF_DIR) {
+                        sh 'terraform init -input=false && terraform validate'
+                        sh "terraform plan -input=false ${params.ACTION == 'delete' ? '-destroy' : ''} -out=tfplan"
+                        input message: 'Apply this plan?', ok: 'Apply'
+                        sh 'terraform apply -input=false tfplan'
+                    }
+                }
+            }
+        }
+    }
+}
