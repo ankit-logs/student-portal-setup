@@ -1,28 +1,72 @@
-// Terraform for the portal's frontend. Shows the plan and waits for your approval before applying.
-pipeline {
-    agent { label 'ecs2' }
+// Frontend Terraform pipeline
+// Requires: terraform, aws-frontend-terraform credentials, terraform.tfvars and backend.hcl in TF_DIR
 
-    parameters {
-        choice(name: 'ACTION', choices: ['create', 'delete'], description: 'create or destroy this stack')
+pipeline {
+    agent {
+        label 'ecs2'
     }
 
     environment {
-        AWS_DEFAULT_REGION = 'ap-southeast-2'
         TF_DIR = 'infrastructure/frontend'
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
     }
 
     stages {
+
         stage('Checkout') {
-            steps { git url: 'https://github.com/ankit-logs/student-portal-setup.git', branch: 'main' }
-        }
-        stage('Terraform') {
             steps {
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                git url: 'https://github.com/ankit-logs/student-portal-setup.git', branch: 'main'
+            }
+        }
+
+        stage('Terraform Init') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-frontend-terraform',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
                     dir(env.TF_DIR) {
-                        sh 'terraform init -input=false && terraform validate'
-                        sh "terraform plan -input=false ${params.ACTION == 'delete' ? '-destroy' : ''} -out=tfplan"
-                        input message: 'Apply this plan?', ok: 'Apply'
-                        sh 'terraform apply -input=false tfplan'
+                        sh 'terraform init -input=false'
+                    }
+                }
+            }
+        }
+
+        stage('Terraform Validate') {
+            steps {
+                dir(env.TF_DIR) {
+                    sh 'terraform validate'
+                }
+            }
+        }
+
+        stage('Terraform Plan') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-frontend-terraform',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    dir(env.TF_DIR) {
+                        sh 'terraform plan -input=false -var-file=terraform.tfvars'
+                    }
+                }
+            }
+        }
+
+        stage('Terraform Apply') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-frontend-terraform',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    dir(env.TF_DIR) {
+                        sh 'terraform apply -input=false -auto-approve -var-file=terraform.tfvars'
                     }
                 }
             }
