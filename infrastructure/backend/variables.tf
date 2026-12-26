@@ -163,12 +163,6 @@ variable "alb_name" {
   default     = "cdec-alpha-alb"
 }
 
-variable "ingress_paths"{
-  description = "Ingress paths for all services."
-  type        = string
-  default     = ""
-}
-
 variable "alb_allowed_inbound_cidrs" {
   description = "CIDR blocks allowed to reach the ALB on ports 80 and 443."
   type        = list(string)
@@ -183,20 +177,50 @@ variable "ingress_paths" {
     service_port = number
   }))
   default = [
+    { 
+      path = "/api/auth", 
+      service_name = "auth-service", 
+      service_port = 80 
+      },
     {
-      path         = "/api/auth"
-      service_name = "auth-service"
-      service_port = 8081
+      path = "/api/registration", 
+      service_name = "registration-service", 
+      service_port = 80 
+      },
+    {
+      path = "/api/timetable", 
+      service_name = "timetable-service", 
+      service_port = 80 
+      },
+    {
+      path = "/api/library", 
+      service_name = "library-service", 
+      service_port = 80 
     },
-    {
-      path         = "/api/courses"
-      service_name = "course-service"
-      service_port = 8082
+    { 
+      path = "/api/result", 
+      service_name = "result-service", 
+      service_port = 80 
     },
-    {
-      path         = "/api/enroll"
-      service_name = "enrollment-service"
-      service_port = 8083
+    { 
+      path = "/api/fee", 
+      service_name = "fee-service", 
+      service_port = 80 
+    },
+    { 
+      path = "/api/announcement", 
+      service_name = "announcement-service", 
+      service_port = 80 
+    },
+    { 
+      path = "/api/support", 
+      service_name = "support-service", 
+      service_port = 80 
+    },
+    { 
+      path = "/api/dashboard", 
+      service_name = "dashboard-service", 
+      service_port = 80 
     },
   ]
 }
