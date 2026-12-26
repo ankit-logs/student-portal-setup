@@ -151,6 +151,12 @@ variable "ingress_host" {
   default     = ""
 }
 
+variable "acm_certificate_arn" {
+  description = "ACM certificate ARN in the same region as EKS for the ALB HTTPS listener."
+  type        = string
+  default     = ""
+}
+
 variable "alb_name" {
   description = "Fixed name for the internet-facing ALB."
   type        = string
