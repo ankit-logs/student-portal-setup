@@ -163,6 +163,12 @@ variable "alb_name" {
   default     = "cdec-alpha-alb"
 }
 
+variable "ingress_paths"{
+  description = "Ingress paths for all services."
+  type        = string
+  default     = ""
+}
+
 variable "alb_allowed_inbound_cidrs" {
   description = "CIDR blocks allowed to reach the ALB on ports 80 and 443."
   type        = list(string)
