@@ -151,7 +151,7 @@ variable "ingress_host" {
   default     = ""
 }
 
-variable "acm_certificate_arn" {
+variable "cloudfront_acm_certificate_arn" {
   description = "ACM certificate ARN in the same region as EKS for the ALB HTTPS listener."
   type        = string
   default     = ""
