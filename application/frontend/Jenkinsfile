@@ -78,7 +78,7 @@ pipeline {
 
         stage('Checkout') {
             steps {
-                git url: 'https://github.com/ankit-logs/alpha-project-app.git', branch: 'main'
+                git url: 'https://github.com/ankit-logs/student-portal-setup.git', branch: 'main'
             }
         }
 
