@@ -93,15 +93,22 @@ pipeline {
         stage('Build') {
             steps {
                 dir(env.APP_DIR) {
-                    sh """
-                        export VITE_AUTH_API=${params.VITE_AUTH_API}
-                        export VITE_COURSE_API=${params.VITE_COURSE_API}
-                        export VITE_ENROLL_API=${params.VITE_ENROLL_API}
-                        npm run build
-                    """
+                    withEnv([
+                        "VITE_AUTH_API=${params.VITE_AUTH_API}",
+                         "VITE_REGISTRATION_API=${params.VITE_REGISTRATION_API}",
+                        "VITE_TIMETABLE_API=${params.VITE_TIMETABLE_API}",
+                        "VITE_LIBRARY_API=${params.VITE_LIBRARY_API}",
+                        "VITE_RESULT_API=${params.VITE_RESULT_API}",
+                        "VITE_FEE_API=${params.VITE_FEE_API}",
+                        "VITE_ANNOUNCEMENT_API=${params.VITE_ANNOUNCEMENT_API}",
+                        "VITE_SUPPORT_API=${params.VITE_SUPPORT_API}",
+                        "VITE_DASHBOARD_API=${params.VITE_DASHBOARD_API}"
+                        ]) {
+                            sh 'npm run build'
+                         }
+                    }
                 }
             }
-        }
 
         stage('Deploy to S3') {
             steps {
