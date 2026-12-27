@@ -35,7 +35,7 @@ pipeline {
 
     environment {
         AWS_DEFAULT_REGION = 'ap-southeast-2'
-        REGISTRY = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com'
+        REGISTRY = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com/ak/portal:latest'
         APP_DIR = 'application/backend'
         REPO = 'https://github.com/ankit-logs/student-portal-setup.git'
         EKS_CLUSTER = 'cdec-eks-dev'
