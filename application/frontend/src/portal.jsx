@@ -269,65 +269,42 @@ function Profile({ me, onLogout }) {
     );
 }
 
-
 function App() {
     const [me, setMe] = useState(null);
     const [failed, setFailed] = useState(false);
-    const [bootError, setBootError] = useState("");
-
     const route = useHash("home", NAV.map((n) => n.id));
 
     const loadMe = async () => {
-        setFailed(false);
-        setBootError("");
-
         try {
             const data = await api("/api/auth?action=me");
 
-            // Debug: inspect the actual backend response.
-            console.log("AUTH ME RESPONSE:", data);
-
-            // Validate the student account before rendering.
-            if (!data || !data.student) {
-                console.error("Student profile is missing:", data);
-                throw new Error(
-                    "The server did not return a student profile. Please check your login session and API response."
-                );
-            }
-
-            if (!Array.isArray(data.registrations)) {
-                console.error("Invalid registrations data:", data);
-                throw new Error(
-                    "Student registration data is missing or invalid."
-                );
-            }
+            console.log("STUDENT AUTH RESPONSE:", data);
 
             if (
+                !data ||
+                !data.student ||
                 !data.student.firstName ||
                 !data.student.lastName ||
-                !data.student.email
+                !data.student.email ||
+                !Array.isArray(data.registrations)
             ) {
-                console.error("Incomplete student information:", data.student);
                 throw new Error(
-                    "Your student profile is incomplete. Please contact the administrator."
+                    "Invalid student account response. Expected student and registrations."
                 );
             }
 
             setMe(data);
+            setFailed(false);
             return data;
-
         } catch (error) {
-            setMe(null);
+            console.error("Portal loading failed:", error);
             setFailed(true);
-            setBootError(error.message);
             throw error;
         }
     };
 
     useEffect(() => {
-        loadMe().catch((error) => {
-            console.error("Student portal loading failed:", error);
-        });
+        loadMe().catch(() => {});
     }, []);
 
     useEffect(() => {
@@ -338,16 +315,8 @@ function App() {
     if (failed) {
         return (
             <div className="boot">
-                <div className="card">
-                    <h2>Unable to load your student account</h2>
-                    <p>{bootError}</p>
-                    <button
-                        className="btn"
-                        onClick={() => loadMe().catch(console.error)}
-                    >
-                        Try again
-                    </button>
-                </div>
+                We couldn't load your student account.
+                Please sign in with a student account and refresh.
             </div>
         );
     }
@@ -371,7 +340,9 @@ function App() {
     const user = {
         name: `${me.student.firstName} ${me.student.lastName}`,
         sub: me.student.email,
-        initials: `${me.student.firstName[0]}${me.student.lastName[0]}`.toUpperCase()
+        initials: (
+            `${me.student.firstName[0]}${me.student.lastName[0]}`
+        ).toUpperCase()
     };
 
     const views = {
@@ -399,4 +370,5 @@ function App() {
         </Shell>
     );
 }
+
 
