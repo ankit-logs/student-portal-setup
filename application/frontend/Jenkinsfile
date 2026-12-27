@@ -1,36 +1,121 @@
-// Frontend: build, upload to S3, clear the CloudFront cache
+// Frontend deploy pipeline — build React app, upload to S3, invalidate CloudFront cache
+//
+// Jenkins setup:
+//   1. Node.js 20 and npm on the agent
+//   2. AWS CLI on the agent
+//   3. AWS credential in Jenkins named: aws-frontend-deploy
+//      (needs s3:PutObject, s3:DeleteObject, s3:ListBucket, cloudfront:CreateInvalidation)
+
 pipeline {
-    agent { label 'ecs2' }
+    agent {
+        label 'ecs2'
+    }
 
     parameters {
-        string(name: 'S3_BUCKET', defaultValue: '', description: 'Terraform output s3_bucket')
-        string(name: 'DISTRIBUTION_ID', defaultValue: '', description: 'Terraform output distribution_id')
+        string(
+            name: 'S3_BUCKET',
+            defaultValue: 'cdec-alpha-terraform-state-pb060-dev-frontend', 
+            description: 'S3 bucket name for the frontend (e.g. cdec-frontend-dev-frontend)'
+        )
+        string(
+            name: 'CLOUDFRONT_DISTRIBUTION_ID',
+            defaultValue: 'E715DESVZCO4P',
+            description: 'CloudFront distribution ID (e.g. E1234567890ABC)'
+        )
+        string(
+            name: 'VITE_AUTH_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/auth',
+            description: 'Auth API URL baked into the build'
+        )
+        string(
+            name: 'VITE_COURSE_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/courses',
+            description: 'Course API URL baked into the build'
+        )
+        string(
+            name: 'VITE_ENROLL_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/enroll',
+            description: 'Enrollment API URL baked into the build'
+        )
     }
 
     environment {
-        AWS_DEFAULT_REGION = 'ap-southeast-2'
         APP_DIR = 'application/frontend'
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
     }
 
     stages {
+
         stage('Checkout') {
-            steps { git url: 'https://github.com/ankit-logs/ak-student-portal.git', branch: 'main' }
+            steps {
+                git url: 'https://github.com/ankit-logs/alpha-project-app.git', branch: 'main'
+            }
         }
+
+        stage('Install dependencies') {
+            steps {
+                dir(env.APP_DIR) {
+                    sh 'npm ci'
+                }
+            }
+        }
+
         stage('Build') {
-            steps { dir(env.APP_DIR) { sh 'npm ci && npm run build' } }
+            steps {
+                dir(env.APP_DIR) {
+                    sh """
+                        export VITE_AUTH_API=${params.VITE_AUTH_API}
+                        export VITE_COURSE_API=${params.VITE_COURSE_API}
+                        export VITE_ENROLL_API=${params.VITE_ENROLL_API}
+                        npm run build
+                    """
+                }
+            }
         }
+
         stage('Deploy to S3') {
             steps {
-                script { if (!params.S3_BUCKET || !params.DISTRIBUTION_ID) { error 'Fill in S3_BUCKET and DISTRIBUTION_ID' } }
-                withCredentials([[$class: 'AmazonWebServicesCredentialsBinding', credentialsId: 'aws-frontend-terraform']]) {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-frontend-terraform',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
                     dir(env.APP_DIR) {
-                        sh '''
-                            aws s3 sync dist/ s3://$S3_BUCKET/ --delete
-                            aws cloudfront create-invalidation --distribution-id $DISTRIBUTION_ID --paths "/*"
-                        '''
+                        sh """
+                            echo "Uploading to s3://${params.S3_BUCKET}/"
+                            aws s3 sync dist/ s3://${params.S3_BUCKET}/ --delete
+                        """
                     }
                 }
             }
+        }
+
+        stage('Invalidate CloudFront') {
+            steps {
+                withCredentials([[
+                    $class: 'AmazonWebServicesCredentialsBinding',
+                    credentialsId: 'aws-frontend-terraform',
+                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
+                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
+                ]]) {
+                    sh """
+                        echo "Invalidating CloudFront distribution ${params.CLOUDFRONT_DISTRIBUTION_ID}"
+                        aws cloudfront create-invalidation \\
+                            --distribution-id ${params.CLOUDFRONT_DISTRIBUTION_ID} \\
+                            --paths "/*"
+                    """
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo 'Frontend deployed successfully!'
+        }
+        failure {
+            echo 'Frontend deployment failed. Check the stage logs above.'
         }
     }
 }
