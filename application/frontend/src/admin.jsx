@@ -11,6 +11,9 @@ const REG_STATUS = ["new", "contacted", "admitted", "rejected"];
 const STATUS_COLOR = { new: "#f4b63f", contacted: "#1f6aa0", admitted: "#2a9d8f", rejected: "#c0392b" };
 const StatsCtx = createContext({ stats: {}, refresh: () => {} });
 
+// API list endpoints should return { rows: [...] }. Safely handle missing or malformed rows.
+const rowsOf = (response) => Array.isArray(response?.rows) ? response.rows : [];
+
 const AUDIENCES = ["All courses", "Business Administration", "Computer Science", "Engineering", "Health Sciences", "Arts and Humanities", "Other"];
 const GENERIC = {
     timetable: { title: "Timetable", text: "Classes students see for their course. Course must match the name they registered with, or use All courses.", icon: "timetable",
@@ -47,7 +50,18 @@ function Donut({ data }) {
 }
 
 function Dashboard() {
-    const q = useLoad(() => Promise.all([staff("GET", "stats"), staff("GET", "registrations"), staff("GET", "tickets")]).then(([s, r, t]) => ({ s: s.rows[0], regs: r.rows, tickets: t.rows.filter((x) => x.status === "open").slice(0, 4) })), []);
+    const q = useLoad(
+        () => Promise.all([
+            staff("GET", "stats"),
+            staff("GET", "registrations"),
+            staff("GET", "tickets")
+        ]).then(([s, r, t]) => ({
+            s: rowsOf(s)[0] || {},
+            regs: rowsOf(r),
+            tickets: rowsOf(t).filter((x) => x.status === "open").slice(0, 4)
+        })),
+        []
+    );
     return (
         <Async q={q}>{({ s, regs, tickets }) => {
             const byStatus = REG_STATUS.map((k) => ({ label: k[0].toUpperCase() + k.slice(1), value: regs.filter((r) => r.status === k).length, color: STATUS_COLOR[k] }));
@@ -84,7 +98,7 @@ function Registrations() {
     const toast = useToast(), ask = useAsk(), { refresh } = useContext(StatsCtx);
     const q = useLoad(() => staff("GET", "registrations"), []);
     const [text, setText] = useState(""), [status, setStatus] = useState("all"), [sel, setSel] = useState(null), [form, setForm] = useState(null), [busy, setBusy] = useState(false);
-    const rows = q.data ? q.data.rows : [];
+    const rows = rowsOf(q.data);
     const hits = useMemo(() => rows.filter((r) => (status === "all" || r.status === status) && (!text.trim() || [r.first_name, r.last_name, r.email, r.phone, r.course].join(" ").toLowerCase().includes(text.trim().toLowerCase()))), [rows, text, status]);
     const open = (r) => { setSel(r.id); setForm({ first_name: r.first_name, last_name: r.last_name, email: r.email, phone: r.phone, course: r.course, qualification: r.qualification, status: r.status, notes: r.notes || "" }); };
     const current = rows.find((r) => r.id === sel);
@@ -140,9 +154,9 @@ function Students() {
     return (
         <>
             <PageHead title="Students" text="Portal accounts students have created." />
-            <Async q={q}>{({ rows }) => !rows.length ? <Empty title="No student accounts yet" text="Accounts appear when students sign up." /> : (
+            <Async q={q}>{(data) => { const rows = rowsOf(data); return !rows.length ? <Empty title="No student accounts yet" text="Accounts appear when students sign up." /> : (
                 <div className="card tbl-wrap"><table className="tbl"><thead><tr><th>Created</th><th>Name</th><th>Email</th><th>Books on loan</th><th /></tr></thead><tbody>
-                    {rows.map((s) => <tr key={s.id}><td>{dateOf(s.created_at)}</td><td>{s.first_name} {s.last_name}</td><td>{s.email}</td><td>{s.active_loans}</td><td><div className="row"><button className="btn ghost sm" onClick={() => reset(s)}>Set new password</button><button className="btn danger sm" onClick={() => del(s)}>Delete</button></div></td></tr>)}</tbody></table></div>)}</Async>
+                    {rows.map((s) => <tr key={s.id}><td>{dateOf(s.created_at)}</td><td>{s.first_name} {s.last_name}</td><td>{s.email}</td><td>{s.active_loans}</td><td><div className="row"><button className="btn ghost sm" onClick={() => reset(s)}>Set new password</button><button className="btn danger sm" onClick={() => del(s)}>Delete</button></div></td></tr>)}</tbody></table></div>); }}</Async>
         </>
     );
 }
@@ -179,12 +193,12 @@ function Generic({ name }) {
                     <div><button className="btn" disabled={busy}>{editing ? "Save changes" : "Add"}</button></div>
                 </div>
             </form>
-            <div style={{ marginTop: 16 }}><Async q={q}>{({ rows }) => !rows.length ? <Empty img={name === "announcements" ? "announce" : name === "library" ? "library" : name === "timetable" ? "timetable" : "results"} title="Nothing here yet" text="Use the form above to add the first entry." /> : (
+            <div style={{ marginTop: 16 }}><Async q={q}>{(data) => { const rows = rowsOf(data); return !rows.length ? <Empty img={name === "announcements" ? "announce" : name === "library" ? "library" : name === "timetable" ? "timetable" : "results"} title="Nothing here yet" text="Use the form above to add the first entry." /> : (
                 <div className="card tbl-wrap"><table className="tbl"><thead><tr>{d.cols.map((c) => <th key={c}>{c.replace("_", " ")}</th>)}<th /></tr></thead><tbody>
                     {rows.map((r) => <tr key={r.id} style={editing === r.id ? { background: "var(--tint)" } : undefined}>{d.cols.map((c) => <td key={c}>{show(c, r[c])}</td>)}<td><div className="row">
                         <button className="btn ghost sm" onClick={() => startEdit(r)}>Edit</button>
                         {name === "fees" && <button className="btn ghost sm" onClick={() => run(() => staff("PATCH", "fees", r.id, { status: r.status === "paid" ? "due" : "paid" }))}>{r.status === "paid" ? "Mark due" : "Mark paid"}</button>}
-                        <button className="btn danger sm" onClick={async () => { if (await ask.confirm({ title: "Delete this entry?", body: "Students will no longer see it.", danger: true, confirmLabel: "Delete" })) run(() => staff("DELETE", name, r.id).then(() => { if (editing === r.id) reset(); }), "Deleted."); }}>Delete</button></div></td></tr>)}</tbody></table></div>)}</Async></div>
+                        <button className="btn danger sm" onClick={async () => { if (await ask.confirm({ title: "Delete this entry?", body: "Students will no longer see it.", danger: true, confirmLabel: "Delete" })) run(() => staff("DELETE", name, r.id).then(() => { if (editing === r.id) reset(); }), "Deleted."); }}>Delete</button></div></td></tr>)}</tbody></table></div>); }}</Async></div>
         </>
     );
 }
@@ -196,9 +210,9 @@ function Loans() {
     return (
         <>
             <PageHead title="Loans" text="Who has which book. Mark a book returned if a student hands it in at the desk." />
-            <Async q={q}>{({ rows }) => !rows.length ? <Empty img="library" title="No loans yet" text="Borrowed books will be listed here." /> : (
+            <Async q={q}>{(data) => { const rows = rowsOf(data); return !rows.length ? <Empty img="library" title="No loans yet" text="Borrowed books will be listed here." /> : (
                 <div className="card tbl-wrap"><table className="tbl"><thead><tr><th>Book</th><th>Student</th><th>Borrowed</th><th>Due</th><th>Status</th><th /></tr></thead><tbody>
-                    {rows.map((l) => { const late = !l.returned_at && new Date(l.due_at) < new Date(); return <tr key={l.id}><td>{l.title}</td><td>{l.first_name} {l.last_name}<br /><small className="muted">{l.email}</small></td><td>{dateOf(l.borrowed_at)}</td><td>{dateOf(l.due_at)}</td><td>{l.returned_at ? <Pill v="paid">Returned</Pill> : <Pill v={late ? "overdue" : "open"}>{late ? "Overdue" : "On loan"}</Pill>}</td><td>{!l.returned_at && <button className="btn ghost sm" onClick={() => back(l)}>Mark returned</button>}</td></tr>; })}</tbody></table></div>)}</Async>
+                    {rows.map((l) => { const late = !l.returned_at && new Date(l.due_at) < new Date(); return <tr key={l.id}><td>{l.title}</td><td>{l.first_name} {l.last_name}<br /><small className="muted">{l.email}</small></td><td>{dateOf(l.borrowed_at)}</td><td>{dateOf(l.due_at)}</td><td>{l.returned_at ? <Pill v="paid">Returned</Pill> : <Pill v={late ? "overdue" : "open"}>{late ? "Overdue" : "On loan"}</Pill>}</td><td>{!l.returned_at && <button className="btn ghost sm" onClick={() => back(l)}>Mark returned</button>}</td></tr>; })}</tbody></table></div>); }}</Async>
         </>
     );
 }
@@ -211,14 +225,14 @@ function Tickets() {
     return (
         <>
             <PageHead title="Support" text="Requests students send from the portal. Replies appear in their portal." />
-            <Async q={q}>{({ rows }) => !rows.length ? <Empty img="support" title="No support requests" text="Nothing to answer right now." /> : (
+            <Async q={q}>{(data) => { const rows = rowsOf(data); return !rows.length ? <Empty img="support" title="No support requests" text="Nothing to answer right now." /> : (
                 <div className="stack">{rows.map((t) => { const draft = drafts[t.id] ?? t.reply ?? ""; return (
                     <div className="card" key={t.id}>
                         <div className="row" style={{ justifyContent: "space-between" }}><div><b>{t.subject}</b><br /><small className="muted">{t.first_name} {t.last_name} · {t.email} · {stamp(t.created_at)}</small></div><Pill v={t.status} /></div>
                         <div className="thread"><div className="bubble staff">{t.message}</div></div>
                         <div className="fi" style={{ marginTop: 12 }}><label htmlFor={`t${t.id}`}>Reply</label><textarea id={`t${t.id}`} maxLength={2000} value={draft} onChange={(e) => setDrafts({ ...drafts, [t.id]: e.target.value })} /></div>
                         <div className="row" style={{ marginTop: 12 }}><button className="btn sm" onClick={() => draft.trim() ? patch(t, { reply: draft }, "Reply sent.") : toast("Write a reply first.", "error")}>Send reply</button><button className="btn ghost sm" onClick={() => patch(t, { status: t.status === "closed" ? "open" : "closed" }, t.status === "closed" ? "Reopened." : "Closed.")}>{t.status === "closed" ? "Reopen" : "Close"}</button></div>
-                    </div>); })}</div>)}</Async>
+                    </div>); })}</div>); }}</Async>
         </>
     );
 }
