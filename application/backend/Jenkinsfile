@@ -12,7 +12,7 @@ pipeline {
         AWS_DEFAULT_REGION = 'ap-southeast-2'
         REGISTRY = '324673386079.dkr.ecr.ap-southeast-2.amazonaws.com'
         APP_DIR = 'application/backend'
-        REPO = 'https://github.com/ankit-logs/ak-student-portal.git'
+        REPO = 'https://github.com/ankit-logs/student-portal-setup.git'
     }
 
     stages {
