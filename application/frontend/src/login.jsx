@@ -164,6 +164,13 @@ function Login() {
                 body: JSON.stringify(f)
             });
 
+            console.log("LOGIN RESPONSE:", data);
+
+            alert(
+                "Login API response:\n" +
+                JSON.stringify(data, null, 2)
+            );
+
             if (signup) {
                 setMode("login");
 
