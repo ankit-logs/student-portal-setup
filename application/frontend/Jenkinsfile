@@ -28,14 +28,44 @@ pipeline {
             description: 'Auth API URL baked into the build'
         )
         string(
-            name: 'VITE_COURSE_API',
-            defaultValue: 'https://api.cloudpilot.sbs/api/courses',
-            description: 'Course API URL baked into the build'
+            name: 'VITE_REGISTRATION_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/registration',
+            description: 'Registration API URL baked into the build'
         )
         string(
-            name: 'VITE_ENROLL_API',
-            defaultValue: 'https://api.cloudpilot.sbs/api/enroll',
-            description: 'Enrollment API URL baked into the build'
+            name: 'VITE_TIMETABLE_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/timetable',
+            description: 'Timetable API URL baked into the build'
+        )
+        string(
+            name: 'VITE_LIBRARY_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/library',
+            description: 'Library API URL baked into the build'
+        )
+        string(
+            name: 'VITE_RESULT_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/result',
+            description: 'Result API URL baked into the build'
+        )
+        string(
+            name: 'VITE_FEE_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/fee',
+            description: 'Fee API URL baked into the build'
+        )
+        string(
+            name: 'VITE_ANNOUNCEMENT_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/announcement',
+            description: 'announcement API URL baked into the build'
+        )
+        string(
+            name: 'VITE_SUPPORT_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/support',
+            description: 'Support API URL baked into the build'
+        )
+        string(
+            name: 'VITE_DASHBOARD_API',
+            defaultValue: 'https://api.cloudpilot.sbs/api/dashboard',
+            description: 'Dashboard API URL baked into the build'
         )
     }
 
