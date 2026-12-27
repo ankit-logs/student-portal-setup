@@ -269,19 +269,134 @@ function Profile({ me, onLogout }) {
     );
 }
 
+
 function App() {
     const [me, setMe] = useState(null);
     const [failed, setFailed] = useState(false);
+    const [bootError, setBootError] = useState("");
+
     const route = useHash("home", NAV.map((n) => n.id));
-    const loadMe = () => api("/api/auth?action=me").then(setMe);
-    useEffect(() => { loadMe().catch(() => setFailed(true)); }, []);
-    useEffect(() => { const n = NAV.find((x) => x.id === route); document.title = `${n.label} | AK`; }, [route]);
-    if (failed) return <div className="boot">We couldn't load your account. Please refresh or try again later.</div>;
-    if (!me) return <div className="boot"><span className="spin dark" /></div>;
-    const logout = async () => { try { await send("/api/auth?action=logout", "POST"); } finally { location.href = "/login.html"; } };
-    const user = { name: `${me.student.firstName} ${me.student.lastName}`, sub: me.student.email, initials: `${me.student.firstName[0]}${me.student.lastName[0]}`.toUpperCase() };
-    const views = { home: <Home me={me} />, register: <Register me={me} reloadMe={loadMe} />, courses: <Courses me={me} />, timetable: <Timetable />, library: <Library />, results: <Results />, fees: <Fees />, support: <Support />, profile: <Profile me={me} onLogout={logout} /> };
-    return <Shell title="Portal" subtitle="Student portal" nav={NAV} route={route} user={user} onLogout={logout}>{views[route]}</Shell>;
+
+    const loadMe = async () => {
+        setFailed(false);
+        setBootError("");
+
+        try {
+            const data = await api("/api/auth?action=me");
+
+            // Debug: inspect the actual backend response.
+            console.log("AUTH ME RESPONSE:", data);
+
+            // Validate the student account before rendering.
+            if (!data || !data.student) {
+                console.error("Student profile is missing:", data);
+                throw new Error(
+                    "The server did not return a student profile. Please check your login session and API response."
+                );
+            }
+
+            if (!Array.isArray(data.registrations)) {
+                console.error("Invalid registrations data:", data);
+                throw new Error(
+                    "Student registration data is missing or invalid."
+                );
+            }
+
+            if (
+                !data.student.firstName ||
+                !data.student.lastName ||
+                !data.student.email
+            ) {
+                console.error("Incomplete student information:", data.student);
+                throw new Error(
+                    "Your student profile is incomplete. Please contact the administrator."
+                );
+            }
+
+            setMe(data);
+            return data;
+
+        } catch (error) {
+            setMe(null);
+            setFailed(true);
+            setBootError(error.message);
+            throw error;
+        }
+    };
+
+    useEffect(() => {
+        loadMe().catch((error) => {
+            console.error("Student portal loading failed:", error);
+        });
+    }, []);
+
+    useEffect(() => {
+        const n = NAV.find((x) => x.id === route);
+        if (n) document.title = `${n.label} | AK`;
+    }, [route]);
+
+    if (failed) {
+        return (
+            <div className="boot">
+                <div className="card">
+                    <h2>Unable to load your student account</h2>
+                    <p>{bootError}</p>
+                    <button
+                        className="btn"
+                        onClick={() => loadMe().catch(console.error)}
+                    >
+                        Try again
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    if (!me) {
+        return (
+            <div className="boot">
+                <span className="spin dark" />
+            </div>
+        );
+    }
+
+    const logout = async () => {
+        try {
+            await send("/api/auth?action=logout", "POST");
+        } finally {
+            location.href = "/login.html";
+        }
+    };
+
+    const user = {
+        name: `${me.student.firstName} ${me.student.lastName}`,
+        sub: me.student.email,
+        initials: `${me.student.firstName[0]}${me.student.lastName[0]}`.toUpperCase()
+    };
+
+    const views = {
+        home: <Home me={me} />,
+        register: <Register me={me} reloadMe={loadMe} />,
+        courses: <Courses me={me} />,
+        timetable: <Timetable />,
+        library: <Library />,
+        results: <Results />,
+        fees: <Fees />,
+        support: <Support />,
+        profile: <Profile me={me} onLogout={logout} />
+    };
+
+    return (
+        <Shell
+            title="Portal"
+            subtitle="Student portal"
+            nav={NAV}
+            route={route}
+            user={user}
+            onLogout={logout}
+        >
+            {views[route]}
+        </Shell>
+    );
 }
 
-createRoot(document.getElementById("root")).render(<MotionConfig reducedMotion="user"><Providers><App /></Providers></MotionConfig>);
