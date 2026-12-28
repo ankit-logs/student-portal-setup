@@ -1,41 +1,456 @@
 
+def withAws(Closure body) {
+    withCredentials([[
+        $class: 'AmazonWebServicesCredentialsBinding',
+        credentialsId: 'aws-frontend-terraform'
+    ]]) {
+        body()
+    }
+}
+
 pipeline {
-    agent {
-        label 'ecs2'
+    agent { label 'ecs2' }
+
+    parameters {
+        booleanParam(
+            name: 'PLAN_ONLY',
+            defaultValue: true,
+            description: 'Preview only. Untick to enable deletion.'
+        )
+
+        string(
+            name: 'CONFIRM',
+            defaultValue: '',
+            description: 'Type DELETE-EVERYTHING to continue.'
+        )
+
+        booleanParam(
+            name: 'DELETE_DNS',
+            defaultValue: false,
+            description: 'Delete cloudpilot.sbs hosted zone. This affects DNS.'
+        )
+
+        booleanParam(
+            name: 'DELETE_IAM',
+            defaultValue: false,
+            description: 'Delete project IAM roles and custom policies. Review dependencies first.'
+        )
+
+        booleanParam(
+            name: 'DELETE_ECR',
+            defaultValue: false,
+            description: 'Delete ECR repositories and all their images.'
+        )
+
+        booleanParam(
+            name: 'DELETE_S3',
+            defaultValue: false,
+            description: 'Delete project S3 buckets and their contents.'
+        )
+
+        booleanParam(
+            name: 'DELETE_NETWORK',
+            defaultValue: false,
+            description: 'Delete VPC networking resources. Only after dependent resources are removed.'
+        )
+
+        booleanParam(
+            name: 'DELETE_EKS',
+            defaultValue: false,
+            description: 'Delete EKS cluster and node groups.'
+        )
+
+        booleanParam(
+            name: 'DELETE_ECS',
+            defaultValue: false,
+            description: 'Delete ECS services and clusters.'
+        )
+    }
+
+    options {
+        disableConcurrentBuilds()
+        timestamps()
     }
 
     environment {
-        TF_DIR = 'infrastructure/frontend'
-        AWS_DEFAULT_REGION = 'us-east-1'
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        AWS_REGION = 'ap-southeast-2'
+        EKS_CLUSTER = 'cdec-eks-dev'
+        FRONTEND_DIR = 'infrastructure/frontend'
+        BACKEND_DIR = 'infrastructure/backend'
     }
 
     stages {
 
-        stage('Destroy All Frontend Infrastructure') {
+        stage('Safety Check') {
             steps {
-                withCredentials([[
-                    $class: 'AmazonWebServicesCredentialsBinding',
-                    credentialsId: 'aws-frontend-terraform',
-                    accessKeyVariable: 'AWS_ACCESS_KEY_ID',
-                    secretKeyVariable: 'AWS_SECRET_ACCESS_KEY'
-                ]]) {
-                    dir(env.TF_DIR) {
-                        sh '''
-                            echo "Initializing Terraform..."
-                            terraform init -input=false
-
-                            echo "Validating Terraform configuration..."
-                            terraform validate
-
-                            echo "Destroying frontend infrastructure..."
-                            terraform destroy \
-                                -input=false \
-                                -auto-approve \
-                                -var-file=terraform.tfvars
-
-                            echo "Frontend infrastructure destroyed successfully!"
-                        '''
+                script {
+                    if (!params.PLAN_ONLY &&
+                        params.CONFIRM != 'DELETE-EVERYTHING') {
+                        error 'Confirmation failed. No resources deleted.'
                     }
+
+                    if (!params.PLAN_ONLY) {
+                        echo 'DESTRUCTIVE MODE ENABLED.'
+                        echo 'Only project-owned resources should be removed.'
+                    }
+                }
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                git url: 'https://github.com/ankit-logs/student-portal-setup.git',
+                    branch: 'main'
+            }
+        }
+
+        stage('AWS Identity and Inventory') {
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        aws sts get-caller-identity
+
+                        echo "=== VPCs ==="
+                        aws ec2 describe-vpcs \
+                          --query 'Vpcs[].VpcId' --output table
+
+                        echo "=== EKS ==="
+                        aws eks list-clusters
+
+                        echo "=== ECS ==="
+                        aws ecs list-clusters
+
+                        echo "=== ECR ==="
+                        aws ecr describe-repositories \
+                          --query 'repositories[].repositoryName' \
+                          --output table
+
+                        echo "=== Load Balancers ==="
+                        aws elbv2 describe-load-balancers \
+                          --query 'LoadBalancers[].LoadBalancerName' \
+                          --output table
+
+                        echo "=== IAM roles ==="
+                        aws iam list-roles \
+                          --query 'Roles[].RoleName' --output table
+                    '''
+                }
+            }
+        }
+
+        stage('Terraform Destroy Preview') {
+            steps {
+                script {
+                    withAws {
+                        for (d in [env.FRONTEND_DIR, env.BACKEND_DIR]) {
+                            dir(d) {
+                                sh '''
+                                    set -eu
+                                    terraform init -input=false
+                                    terraform plan -destroy \
+                                      -input=false \
+                                      -var-file=terraform.tfvars
+                                '''
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Manual Approval') {
+            when {
+                expression { !params.PLAN_ONLY }
+            }
+            steps {
+                input message: 'WARNING: This will destroy project infrastructure. Continue only after reviewing the Terraform plans and AWS inventory.',
+                      ok: 'Approve destruction'
+            }
+        }
+
+        stage('Destroy Frontend') {
+            when {
+                expression { !params.PLAN_ONLY }
+            }
+            steps {
+                script {
+                    withAws {
+                        dir(env.FRONTEND_DIR) {
+                            sh '''
+                                set -eu
+
+                                terraform destroy \
+                                  -input=false \
+                                  -auto-approve \
+                                  -var-file=terraform.tfvars \
+                                  -var=force_destroy=true
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Remove Monitoring') {
+            when {
+                expression { !params.PLAN_ONLY }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        if aws eks describe-cluster \
+                          --name "$EKS_CLUSTER" >/dev/null 2>&1; then
+
+                            aws eks update-kubeconfig \
+                              --name "$EKS_CLUSTER" \
+                              --region "$AWS_REGION"
+
+                            helm uninstall blackbox -n monitoring || true
+                            helm uninstall monitoring -n monitoring || true
+
+                            kubectl delete namespace monitoring \
+                              --ignore-not-found=true
+                        else
+                            echo "EKS cluster not found. Skipping monitoring."
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('Destroy Backend Terraform') {
+            when {
+                expression { !params.PLAN_ONLY }
+            }
+            steps {
+                script {
+                    withAws {
+                        dir(env.BACKEND_DIR) {
+                            sh '''
+                                set -eu
+
+                                terraform destroy \
+                                  -input=false \
+                                  -auto-approve \
+                                  -var-file=terraform.tfvars
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Delete ECS Resources') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_ECS
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        for cluster in $(aws ecs list-clusters \
+                          --query 'clusterArns[]' --output text); do
+
+                            for service in $(aws ecs list-services \
+                              --cluster "$cluster" \
+                              --query 'serviceArns[]' --output text); do
+
+                                aws ecs update-service \
+                                  --cluster "$cluster" \
+                                  --service "$service" \
+                                  --desired-count 0
+
+                                aws ecs delete-service \
+                                  --cluster "$cluster" \
+                                  --service "$service" \
+                                  --force
+                            done
+
+                            aws ecs delete-cluster --cluster "$cluster" || true
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Delete EKS Resources') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_EKS
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        if aws eks describe-cluster \
+                          --name "$EKS_CLUSTER" >/dev/null 2>&1; then
+
+                            aws eks update-kubeconfig \
+                              --name "$EKS_CLUSTER" \
+                              --region "$AWS_REGION"
+
+                            kubectl delete deployments,services,ingress \
+                              --all -A --ignore-not-found=true
+
+                            kubectl delete jobs,cronjobs \
+                              --all -A --ignore-not-found=true
+
+                            aws eks list-nodegroups \
+                              --cluster-name "$EKS_CLUSTER" \
+                              --query 'nodegroups[]' \
+                              --output text > /tmp/nodegroups.txt
+
+                            while read -r ng; do
+                                [ -z "$ng" ] && continue
+                                aws eks delete-nodegroup \
+                                  --cluster-name "$EKS_CLUSTER" \
+                                  --nodegroup-name "$ng"
+                            done < /tmp/nodegroups.txt
+
+                            echo "Node groups deletion requested."
+                            echo "Delete the EKS cluster through Terraform or after node groups are gone."
+                        fi
+                    '''
+                }
+            }
+        }
+
+        stage('Delete ECR Repositories') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_ECR
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        for repo in $(aws ecr describe-repositories \
+                          --query 'repositories[].repositoryName' \
+                          --output text); do
+
+                            echo "Deleting ECR repository: $repo"
+
+                            aws ecr delete-repository \
+                              --repository-name "$repo" \
+                              --force
+                        done
+                    '''
+                }
+            }
+        }
+
+        stage('Delete S3 Buckets') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_S3
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        echo "S3 buckets must be reviewed against project ownership."
+                        echo "No blanket account-wide S3 deletion is performed."
+                    '''
+                }
+            }
+        }
+
+        stage('Delete IAM Resources') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_IAM
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        echo "IAM deletion is intentionally not automated."
+                        echo "Review role trust policies, attached policies,"
+                        echo "instance profiles, OIDC providers and dependencies."
+                        echo "Do not delete the Jenkins deployment identity."
+                    '''
+                }
+            }
+        }
+
+        stage('Delete VPC Networking') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_NETWORK
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        echo "VPC deletion is intentionally not automated."
+                        echo "Terraform should delete networking only after"
+                        echo "all dependent resources and network interfaces are gone."
+                    '''
+                }
+            }
+        }
+
+        stage('Delete Route 53 Hosted Zone') {
+            when {
+                expression {
+                    !params.PLAN_ONLY && params.DELETE_DNS
+                }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        set -eu
+
+                        echo "Hosted zone deletion is not automated."
+                        echo "Review DNS records, aliases, validation records,"
+                        echo "and external dependencies before deleting."
+                    '''
+                }
+            }
+        }
+
+        stage('Final Inventory') {
+            when {
+                expression { !params.PLAN_ONLY }
+            }
+            steps {
+                withAws {
+                    sh '''
+                        echo "=== Remaining EKS clusters ==="
+                        aws eks list-clusters
+
+                        echo "=== Remaining ECS clusters ==="
+                        aws ecs list-clusters
+
+                        echo "=== Remaining VPCs ==="
+                        aws ec2 describe-vpcs \
+                          --query 'Vpcs[].VpcId' --output table
+
+                        echo "=== Remaining load balancers ==="
+                        aws elbv2 describe-load-balancers \
+                          --query 'LoadBalancers[].LoadBalancerName' \
+                          --output table
+
+                        echo "Cleanup stages completed. Review remaining resources."
+                    '''
                 }
             }
         }
@@ -43,11 +458,17 @@ pipeline {
 
     post {
         success {
-            echo 'SUCCESS: All frontend Terraform infrastructure destroyed!'
+            echo params.PLAN_ONLY
+              ? 'Preview completed. No resources were deleted.'
+              : 'Selected cleanup stages completed. Manual inventory and dependency checks remain.'
         }
 
         failure {
-            echo 'FAILED: Frontend infrastructure destroy failed. Check console logs.'
+            echo 'Cleanup failed. Inspect the failed stage before retrying.'
+        }
+
+        always {
+            echo 'Do not delete Terraform state or Jenkins credentials until cleanup is verified.'
         }
     }
 }
