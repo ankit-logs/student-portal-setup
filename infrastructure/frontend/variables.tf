@@ -35,9 +35,9 @@ variable "enable_versioning" {
 }
 
 variable "enable_spa_routing" {
-  description = "Serve index.html for 403/404 responses (React client-side routing)."
+  description = "Keep false: this is a multi-page site, and true would replace API 403/404 errors with index.html."
   type        = bool
-  default     = true
+  default     = false
 }
 
 variable "cloudfront_aliases" {
