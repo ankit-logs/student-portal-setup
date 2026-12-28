@@ -1,0 +1,139 @@
+// Destroys the frontend stack, the monitoring releases and the backend stack, in that order.
+// Default run is a PREVIEW only. Nothing is deleted unless PLAN_ONLY is unticked and CONFIRM is DESTROY.
+
+def withAws(Closure body) {
+    withCredentials([[
+        $class: 'AmazonWebServicesCredentialsBinding',
+        credentialsId: 'aws-frontend-terraform'
+    ]]) {
+        body()
+    }
+}
+
+pipeline {
+    agent { label 'ecs2' }
+
+    parameters {
+        booleanParam(name: 'PLAN_ONLY', defaultValue: true, description: 'Only show what would be destroyed')
+        string(name: 'CONFIRM', defaultValue: '', description: 'Type DESTROY to really delete')
+        booleanParam(name: 'KEEP_DNS_ZONE', defaultValue: true, description: 'Keep the cloudpilot.sbs hosted zone')
+    }
+
+    options {
+        disableConcurrentBuilds()
+    }
+
+    environment {
+        AWS_DEFAULT_REGION = 'ap-southeast-2'
+        EKS_CLUSTER = 'cdec-eks-dev'
+        FRONTEND_DIR = 'infrastructure/frontend'
+        BACKEND_DIR = 'infrastructure/backend'
+    }
+
+    stages {
+
+        stage('Safety Check') {
+            steps {
+                script {
+                    if (!params.PLAN_ONLY && params.CONFIRM != 'DESTROY') {
+                        error 'To delete, type DESTROY in the CONFIRM box.'
+                    }
+                }
+            }
+        }
+
+        stage('Checkout') {
+            steps {
+                git url: 'https://github.com/ankit-logs/student-portal-setup.git', branch: 'main'
+            }
+        }
+
+        stage('Preview') {
+            steps {
+                script {
+                    withAws {
+                        for (d in [env.FRONTEND_DIR, env.BACKEND_DIR]) {
+                            dir(d) {
+                                sh '''
+                                    terraform init -input=false
+                                    terraform plan -destroy -input=false -var-file=terraform.tfvars
+                                '''
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Destroy Frontend') {
+            when { expression { !params.PLAN_ONLY } }
+            steps {
+                script {
+                    withAws {
+                        dir(env.FRONTEND_DIR) {
+                            if (params.KEEP_DNS_ZONE) {
+                                // Forget the zone so Terraform does not delete it
+                                sh '''
+                                    if terraform state list | grep -Fqx 'module.route53.aws_route53_zone.this[0]'; then
+                                        terraform state rm 'module.route53.aws_route53_zone.this[0]'
+                                    fi
+                                '''
+                            }
+                            sh '''
+                                # Allow the website bucket to be deleted even though it has files
+                                if terraform state list | grep -Fqx 'module.cloudfront.aws_s3_bucket.this'; then
+                                    terraform apply -input=false -auto-approve -var-file=terraform.tfvars \
+                                        -var force_destroy=true -target=module.cloudfront.aws_s3_bucket.this
+                                fi
+
+                                terraform destroy -input=false -auto-approve -var-file=terraform.tfvars \
+                                    -var force_destroy=true
+                            '''
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Remove Monitoring') {
+            when { expression { !params.PLAN_ONLY } }
+            steps {
+                script {
+                    withAws {
+                        sh '''
+                            if aws eks describe-cluster --name "$EKS_CLUSTER" >/dev/null 2>&1; then
+                                aws eks update-kubeconfig --name "$EKS_CLUSTER"
+                                helm uninstall blackbox -n monitoring || true
+                                helm uninstall monitoring -n monitoring || true
+                            else
+                                echo "Cluster not found, skipping."
+                            fi
+                        '''
+                    }
+                }
+            }
+        }
+
+        stage('Destroy Backend') {
+            when { expression { !params.PLAN_ONLY } }
+            steps {
+                script {
+                    withAws {
+                        dir(env.BACKEND_DIR) {
+                            sh 'terraform destroy -input=false -auto-approve -var-file=terraform.tfvars'
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        success {
+            echo params.PLAN_ONLY ? 'Preview finished. Nothing was deleted.' : 'Destroy finished. Check the manual cleanup list.'
+        }
+        failure {
+            echo 'Failed. Read the failed stage log before running again.'
+        }
+    }
+}
