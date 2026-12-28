@@ -1,4 +1,3 @@
-
 import { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
@@ -29,10 +28,15 @@ const ease = [0.22, 1, 0.36, 1];
 
 async function call(url, options) {
     const response = await fetch(url, options);
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => null);
 
     if (!response.ok) {
-        throw new Error(data.error || "Something went wrong.");
+        throw new Error(data?.error || "Something went wrong.");
+    }
+
+    // A web page instead of JSON means the request never reached the backend.
+    if (!data) {
+        throw new Error("The login service did not answer. Check the /api routing.");
     }
 
     return data;
@@ -164,13 +168,6 @@ function Login() {
                 body: JSON.stringify(f)
             });
 
-            console.log("LOGIN RESPONSE:", data);
-
-            alert(
-                "Login API response:\n" +
-                JSON.stringify(data, null, 2)
-            );
-
             if (signup) {
                 setMode("login");
 
@@ -191,6 +188,10 @@ function Login() {
                 }, 50);
 
                 return;
+            }
+
+            if (data.role !== "admin" && data.role !== "student") {
+                throw new Error("Login failed: the server did not return an account role.");
             }
 
             setDone(true);
