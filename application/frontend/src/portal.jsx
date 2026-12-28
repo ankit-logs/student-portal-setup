@@ -278,8 +278,6 @@ function App() {
         try {
             const data = await api("/api/auth?action=me");
 
-            console.log("STUDENT AUTH RESPONSE:", data);
-
             if (
                 !data ||
                 !data.student ||
@@ -371,4 +369,4 @@ function App() {
     );
 }
 
-
+createRoot(document.getElementById("root")).render(<MotionConfig reducedMotion="user"><Providers><App /></Providers></MotionConfig>);
