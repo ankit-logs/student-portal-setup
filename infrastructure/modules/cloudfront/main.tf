@@ -74,6 +74,12 @@ resource "aws_cloudfront_origin_access_control" "this" {
   signing_protocol                  = "sigv4"
 }
 
+variable "api_origin_domain" {
+  description = "Hostname of the API load balancer. /api/* requests are forwarded here."
+  type        = string
+  default     = "api.cloudpilot.sbs"
+}
+
 # -----------------------------------------------------------------------------
 # CloudFront — CDN for static SPA
 # -----------------------------------------------------------------------------
@@ -91,6 +97,32 @@ resource "aws_cloudfront_distribution" "this" {
     domain_name              = aws_s3_bucket.this.bucket_regional_domain_name
     origin_id                = local.name_prefix
     origin_access_control_id = aws_cloudfront_origin_access_control.this.id
+  }
+
+  # Backend API (ALB in front of EKS)
+  origin {
+    domain_name = var.api_origin_domain
+    origin_id   = "api"
+
+    custom_origin_config {
+      http_port              = 80
+      https_port             = 443
+      origin_protocol_policy = "https-only"
+      origin_ssl_protocols   = ["TLSv1.2"]
+    }
+  }
+
+  ordered_cache_behavior {
+    path_pattern           = "/api/*"
+    target_origin_id       = "api"
+    viewer_protocol_policy = "https-only"
+    allowed_methods        = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+    cached_methods         = ["GET", "HEAD"]
+    compress               = true
+
+    # AWS managed policies: CachingDisabled and AllViewerExceptHostHeader
+    cache_policy_id          = "4135ea2d-6df8-44a3-9df3-4b5a84be39ad"
+    origin_request_policy_id = "b689b0a8-53d0-40ab-baf2-68738e2966ac"
   }
 
   default_cache_behavior {
