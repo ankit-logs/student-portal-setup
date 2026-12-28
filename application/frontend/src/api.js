@@ -1,4 +1,3 @@
-
 export const CURRENCY = "₹";
 
 export const money = (n) =>
@@ -20,7 +19,7 @@ export const stamp = (d) =>
 export async function api(url, options = {}) {
     const response = await fetch(url, options);
 
-    const data = await response.json().catch(() => ({}));
+    const data = await response.json().catch(() => null);
 
     if (response.status === 401) {
         location.replace("/login.html");
@@ -28,7 +27,12 @@ export async function api(url, options = {}) {
     }
 
     if (!response.ok) {
-        throw new Error(data.error || `Request failed: ${response.status}`);
+        throw new Error(data?.error || `Request failed: ${response.status}`);
+    }
+
+    // A web page instead of JSON means the request never reached the backend.
+    if (!data) {
+        throw new Error("The server did not return data. Check the /api routing.");
     }
 
     return data;
