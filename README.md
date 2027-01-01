@@ -4,7 +4,7 @@
 Browser -> CloudFront -+-> S3                        (application/frontend)
                        +-> ALB -> EKS /api -> Neon   (application/backend/*-service)
 ```
-Region: Sydney (ap-southeast-2). Account: 324673386079. Skip any step whose resource still exists.
+Skip any step whose resource still exists.
 
 ## Services
 | Service | Path | Student can | Admin can |
